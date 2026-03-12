@@ -1,0 +1,706 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Play, CheckCircle2, XCircle, Timer, GraduationCap, ArrowLeft, BarChart3, Users, LayoutDashboard, Award } from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, collection, addDoc, getDocs, query, orderBy, serverTimestamp, onSnapshot } from 'firebase/firestore';
+
+// --- FIREBASE SETUP ---
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+  // Fallback mock config for pure rendering if needed
+  apiKey: "mock", authDomain: "mock", projectId: "mock", storageBucket: "mock", messagingSenderId: "mock", appId: "mock"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'demo-worksheet-app';
+const DATA_COLLECTION = 'worksheet_results';
+
+// --- DATA MODEL ---
+const QUESTIONS = [
+  {
+    id: 'q1',
+    type: 'mcq',
+    points: 1,
+    title: 'Câu 1 – Trắc nghiệm (1 điểm)',
+    text: 'Công thức nào sau đây biểu diễn động năng của vật?',
+    options: ['A. Wđ = mgh', 'B. Wđ = 1/2 mv²', 'C. Wđ = mgh + 1/2 mv²', 'D. Wđ = mv'],
+    correct: 'B' // Lấy ký tự đầu
+  },
+  {
+    id: 'q2',
+    type: 'mcq',
+    points: 1,
+    title: 'Câu 2 – Trắc nghiệm (1 điểm)',
+    text: 'Một quả bóng được thả rơi từ độ cao xuống mặt đất (bỏ qua lực cản không khí). Khi bóng rơi xuống thì:',
+    options: ['A. Động năng giảm, thế năng tăng', 'B. Động năng tăng, thế năng giảm', 'C. Động năng và thế năng đều tăng', 'D. Động năng và thế năng không đổi'],
+    correct: 'B'
+  },
+  {
+    id: 'q3',
+    type: 'mcq',
+    points: 1,
+    title: 'Câu 3 – Trắc nghiệm (1 điểm)',
+    text: 'Một người trượt từ đỉnh xuống chân của một máng trượt trong công viên nước (bỏ qua ma sát). Trong quá trình trượt:',
+    options: ['A. Thế năng chuyển hóa thành động năng', 'B. Động năng chuyển hóa thành thế năng', 'C. Cơ năng của người tăng dần', 'D. Cơ năng của người giảm dần'],
+    correct: 'A'
+  },
+  {
+    id: 'q4',
+    type: 'mcq',
+    points: 1,
+    title: 'Câu 4 – Trắc nghiệm (1 điểm)',
+    text: 'Một viên đá được ném thẳng đứng lên cao. Tại điểm cao nhất của quỹ đạo:',
+    options: ['A. Động năng cực đại', 'B. Thế năng cực tiểu', 'C. Vận tốc bằng 0', 'D. Cơ năng bằng 0'],
+    correct: 'C'
+  },
+  {
+    id: 'q5',
+    type: 'mcq',
+    points: 1,
+    title: 'Câu 5 – Trắc nghiệm (1 điểm)',
+    text: 'Trong trường hợp nào sau đây cơ năng của vật được bảo toàn?',
+    options: ['A. Vật rơi tự do trong không khí có lực cản', 'B. Vật chuyển động trong trọng trường chỉ chịu tác dụng của trọng lực', 'C. Vật trượt trên mặt phẳng có ma sát', 'D. Vật chuyển động trong nước'],
+    correct: 'B'
+  },
+  {
+    id: 'q6',
+    type: 'tf',
+    points: 2,
+    title: 'Câu 6 – Đúng / Sai (2 điểm)',
+    text: 'Xác định Đúng hoặc Sai cho từng phát biểu sau về con lắc đồng hồ:',
+    items: [
+      { id: 'i1', text: 'Khi con lắc đi từ vị trí biên về vị trí thấp nhất thì thế năng giảm và động năng tăng.', correct: 'Đúng' },
+      { id: 'i2', text: 'Tại vị trí thấp nhất của con lắc thì động năng của vật lớn nhất.', correct: 'Đúng' },
+      { id: 'i3', text: 'Khi con lắc đi từ vị trí thấp nhất lên vị trí biên thì động năng tăng dần.', correct: 'Sai' },
+      { id: 'i4', text: 'Trong dao động lí tưởng (bỏ qua ma sát), cơ năng của con lắc được bảo toàn.', correct: 'Đúng' },
+      { id: 'i5', text: 'Tại vị trí biên, động năng của con lắc đạt giá trị lớn nhất.', correct: 'Sai' }
+    ]
+  },
+  {
+    id: 'q7',
+    type: 'short',
+    points: 3,
+    title: 'Câu 7 – Câu trả lời ngắn (3 điểm)',
+    text: 'Một vật có khối lượng m = 0,5 kg được ném thẳng đứng lên trên từ độ cao h₀ = 5 m so với mặt đất với vận tốc ban đầu v₀ = 10 m/s.\nCho g = 10 m/s².\nChọn mốc thế năng tại mặt đất.\nHọc sinh cần nhập kết quả (số và đơn vị) cho:',
+    items: [
+      { id: 'a', label: 'a) Cơ năng của vật tại vị trí ném', correct: '50 j' },
+      { id: 'b', label: 'b) Độ cao cực đại của vật so với mặt đất', correct: '10 m' },
+      { id: 'c', label: 'c) Vận tốc của vật khi chạm đất', correct: '14.1 m/s' } // Sẽ xử lý linh hoạt dấu , và .
+    ]
+  }
+];
+
+const TOTAL_TIME = 10 * 60; // 10 minutes
+const PASSING_PERCENTAGE = [
+  { min: 90, text: 'Xuất sắc', color: 'text-fuchsia-400' },
+  { min: 70, text: 'Tốt', color: 'text-cyan-400' },
+  { min: 50, text: 'Cần luyện thêm', color: 'text-amber-400' },
+  { min: 0, text: 'Xem lại bài nhé', color: 'text-rose-400' }
+];
+
+// --- HELPER FUNCTIONS ---
+const normalizeString = (str) => {
+  if (!str) return '';
+  return str.toString().toLowerCase().replace(/\s+/g, '').replace(/,/g, '.');
+};
+
+const formatTime = (seconds) => {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+};
+
+// --- MAIN COMPONENT ---
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [view, setView] = useState('entry'); // entry, quiz, result, review, teacher
+  const [studentInfo, setStudentInfo] = useState({ name: '', class: '' });
+  const [answers, setAnswers] = useState({});
+  const [timeRemaining, setTimeRemaining] = useState(TOTAL_TIME);
+  const [evaluation, setEvaluation] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Auth Effect
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (error) {
+        console.error("Auth error:", error);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  // Timer Effect
+  useEffect(() => {
+    let timer;
+    if (view === 'quiz' && timeRemaining > 0) {
+      timer = setInterval(() => {
+        setTimeRemaining((prev) => {
+          if (prev <= 1) {
+            clearInterval(timer);
+            handleSubmitQuiz();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [view, timeRemaining]);
+
+  // Handle Input Changes
+  const handleAnswerChange = (qId, value, subId = null) => {
+    setAnswers((prev) => {
+      if (subId) {
+        return { ...prev, [qId]: { ...(prev[qId] || {}), [subId]: value } };
+      }
+      return { ...prev, [qId]: value };
+    });
+  };
+
+  // Grading Logic
+  const evaluateQuiz = () => {
+    let totalScore = 0;
+    let fullyCorrectCount = 0;
+    const questionResults = {};
+
+    QUESTIONS.forEach((q) => {
+      let isFullyCorrect = false;
+      let qScore = 0;
+
+      if (q.type === 'mcq') {
+        const studentAns = answers[q.id] ? answers[q.id].charAt(0) : '';
+        if (studentAns === q.correct) {
+          isFullyCorrect = true;
+          qScore = q.points;
+        }
+      } else if (q.type === 'tf') {
+        let correctItems = 0;
+        const studentAnsObj = answers[q.id] || {};
+        q.items.forEach(item => {
+          if (studentAnsObj[item.id] === item.correct) {
+            correctItems++;
+          }
+        });
+        if (correctItems === q.items.length) {
+          isFullyCorrect = true;
+          qScore = q.points; // Strict scoring for the whole question
+        } else {
+            // Partial score logic can be here, but requirement says "Xác định Đúng hoặc Sai cho từng phát biểu". 
+            // We apply partial points (0.4/item) but it's not fully correct for UI.
+            qScore = (correctItems / q.items.length) * q.points;
+        }
+      } else if (q.type === 'short') {
+        let correctItems = 0;
+        const studentAnsObj = answers[q.id] || {};
+        q.items.forEach(item => {
+          const studentAnsClean = normalizeString(studentAnsObj[item.id]);
+          // Special handling for 14,1 or 14.1 with optional surrounding text, but keep it strict enough
+          // We normalized so '14,1 m/s' -> '14.1m/s'
+          const correctClean = normalizeString(item.correct);
+          if (studentAnsClean === correctClean || 
+             (item.id === 'c' && (studentAnsClean === '14.1m/s' || studentAnsClean === '14,1m/s' || studentAnsClean.includes('14.1') || studentAnsClean.includes('14,1')))) {
+             correctItems++;
+          }
+        });
+        if (correctItems === q.items.length) {
+          isFullyCorrect = true;
+          qScore = q.points;
+        } else {
+          qScore = (correctItems / q.items.length) * q.points;
+        }
+      }
+
+      if (isFullyCorrect) fullyCorrectCount++;
+      totalScore += qScore;
+      questionResults[q.id] = isFullyCorrect;
+    });
+
+    // Round score to 1 decimal place
+    totalScore = Math.round(totalScore * 10) / 10;
+
+    return { totalScore, fullyCorrectCount, questionResults };
+  };
+
+  const handleSubmitQuiz = async () => {
+    if (!user) return;
+    setIsSubmitting(true);
+    const result = evaluateQuiz();
+    setEvaluation(result);
+
+    const timeTaken = TOTAL_TIME - timeRemaining;
+    const dataToSave = {
+      studentName: studentInfo.name,
+      className: studentInfo.class,
+      score: result.totalScore,
+      timeTaken: timeTaken,
+      answers: answers,
+      questionResults: result.questionResults,
+      timestamp: serverTimestamp(),
+      userId: user.uid
+    };
+
+    try {
+      const dbRef = collection(db, 'artifacts', appId, 'public', 'data', DATA_COLLECTION);
+      await addDoc(dbRef, dataToSave);
+      setView('result');
+    } catch (error) {
+      console.error("Error saving result: ", error);
+      // Even if it fails, show result to student
+      setView('result');
+    }
+    setIsSubmitting(false);
+  };
+
+  // --- RENDERERS ---
+
+  const renderEntry = () => (
+    <div className="flex flex-col items-center justify-center min-h-[80vh] animate-in fade-in duration-700">
+      <div className="w-full max-w-md p-8 bg-slate-800/80 backdrop-blur-md rounded-2xl border border-cyan-500/30 shadow-[0_0_30px_rgba(8,145,176,0.2)]">
+        <div className="flex justify-center mb-6">
+          <div className="p-4 bg-slate-900 rounded-full border border-fuchsia-500/50 shadow-[0_0_15px_rgba(217,70,239,0.5)]">
+            <GraduationCap className="w-10 h-10 text-fuchsia-400" />
+          </div>
+        </div>
+        <h1 className="text-3xl font-bold text-center text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-fuchsia-500 mb-2">PHIẾU HỌC TẬP</h1>
+        <p className="text-center text-slate-400 mb-8 text-sm font-medium">CƠ NĂNG VÀ ĐỊNH LUẬT BẢO TOÀN CƠ NĂNG</p>
+        
+        <div className="space-y-5">
+          <div>
+            <label className="block text-cyan-300 mb-2 text-sm font-semibold tracking-wider">HỌ VÀ TÊN</label>
+            <input 
+              type="text" 
+              value={studentInfo.name}
+              onChange={(e) => setStudentInfo({...studentInfo, name: e.target.value})}
+              className="w-full bg-slate-900/50 border border-slate-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all shadow-inner"
+              placeholder="Nhập họ tên của bạn..."
+            />
+          </div>
+          <div>
+            <label className="block text-fuchsia-300 mb-2 text-sm font-semibold tracking-wider">LỚP</label>
+            <input 
+              type="text" 
+              value={studentInfo.class}
+              onChange={(e) => setStudentInfo({...studentInfo, class: e.target.value})}
+              className="w-full bg-slate-900/50 border border-slate-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-fuchsia-400 focus:ring-1 focus:ring-fuchsia-400 transition-all shadow-inner"
+              placeholder="Ví dụ: 10A1"
+            />
+          </div>
+          
+          <button 
+            onClick={() => setView('quiz')}
+            disabled={!studentInfo.name.trim() || !studentInfo.class.trim()}
+            className="w-full mt-6 flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-4 rounded-xl transition-all shadow-[0_0_20px_rgba(8,145,176,0.4)] hover:shadow-[0_0_30px_rgba(8,145,176,0.6)]"
+          >
+            <Play className="w-5 h-5" />
+            BẮT ĐẦU LÀM BÀI
+          </button>
+        </div>
+
+        <div className="mt-8 text-center">
+            <button 
+              onClick={() => setView('teacher')}
+              className="text-slate-500 hover:text-cyan-400 text-sm transition-colors flex items-center justify-center gap-1 mx-auto"
+            >
+              <LayoutDashboard className="w-4 h-4" /> Dành cho Giáo viên
+            </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderQuestionCard = (q, index, isReview = false) => {
+    let cardClass = "bg-slate-800/60 backdrop-blur-sm rounded-xl p-6 border transition-all duration-300";
+    let borderClass = "border-slate-700 hover:border-slate-600";
+    
+    if (isReview && evaluation) {
+      const isCorrect = evaluation.questionResults[q.id];
+      if (isCorrect) {
+        borderClass = "border-green-500 shadow-[0_0_15px_rgba(34,197,94,0.3)]";
+      } else {
+        borderClass = "border-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.3)]";
+      }
+    }
+
+    return (
+      <div key={q.id} className={`${cardClass} ${borderClass} mb-6`}>
+        <h3 className="text-cyan-400 font-bold mb-3 flex justify-between items-center">
+          <span>{q.title}</span>
+          {isReview && evaluation && (
+             evaluation.questionResults[q.id] ? 
+              <CheckCircle2 className="text-green-500 w-5 h-5 drop-shadow-[0_0_5px_rgba(34,197,94,0.8)]" /> : 
+              <XCircle className="text-rose-500 w-5 h-5 drop-shadow-[0_0_5px_rgba(244,63,94,0.8)]" />
+          )}
+        </h3>
+        <p className="text-slate-200 mb-5 whitespace-pre-line leading-relaxed">{q.text}</p>
+        
+        {q.type === 'mcq' && (
+          <div className="space-y-3">
+            {q.options.map((opt, i) => {
+              const isSelected = answers[q.id] === opt;
+              let optClass = "p-4 rounded-lg border cursor-pointer transition-all duration-200 flex items-center gap-3 ";
+              
+              if (isReview) {
+                optClass += isSelected 
+                  ? "bg-cyan-900/40 border-cyan-500 text-white" 
+                  : "bg-slate-900/50 border-slate-700 text-slate-400 opacity-60";
+              } else {
+                optClass += isSelected 
+                  ? "bg-cyan-900/40 border-cyan-400 text-white shadow-[0_0_10px_rgba(34,211,238,0.2)]" 
+                  : "bg-slate-900/50 border-slate-700 text-slate-300 hover:border-cyan-500/50 hover:bg-slate-800";
+              }
+
+              return (
+                <div 
+                  key={i} 
+                  className={optClass}
+                  onClick={() => !isReview && handleAnswerChange(q.id, opt)}
+                >
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isSelected ? 'border-cyan-400' : 'border-slate-500'}`}>
+                    {isSelected && <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full" />}
+                  </div>
+                  <span>{opt}</span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {q.type === 'tf' && (
+          <div className="space-y-4">
+            {q.items.map((item, i) => (
+              <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-slate-900/50 rounded-lg border border-slate-700">
+                <span className="text-slate-300 flex-1">{item.text}</span>
+                <div className="flex gap-2 flex-shrink-0">
+                  {['Đúng', 'Sai'].map(val => {
+                    const isSelected = (answers[q.id] || {})[item.id] === val;
+                    let btnClass = "px-6 py-2 rounded-md font-medium transition-all ";
+                    
+                    if (isReview) {
+                      btnClass += isSelected 
+                        ? (val === 'Đúng' ? 'bg-fuchsia-600 text-white border border-fuchsia-400 shadow-[0_0_10px_rgba(217,70,239,0.3)]' : 'bg-rose-600 text-white border border-rose-400 shadow-[0_0_10px_rgba(225,29,72,0.3)]')
+                        : 'bg-slate-800 text-slate-500 border border-slate-700 opacity-50';
+                    } else {
+                       btnClass += isSelected
+                        ? (val === 'Đúng' ? 'bg-fuchsia-600 text-white border border-fuchsia-400 shadow-[0_0_10px_rgba(217,70,239,0.3)]' : 'bg-rose-600 text-white border border-rose-400 shadow-[0_0_10px_rgba(225,29,72,0.3)]')
+                        : 'bg-slate-800 text-slate-300 border border-slate-600 hover:bg-slate-700';
+                    }
+
+                    return (
+                      <button
+                        key={val}
+                        disabled={isReview}
+                        onClick={() => handleAnswerChange(q.id, val, item.id)}
+                        className={btnClass}
+                      >
+                        {val}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {q.type === 'short' && (
+          <div className="space-y-4">
+            {q.items.map((item, i) => (
+              <div key={i} className="flex flex-col space-y-2">
+                <label className="text-slate-300 font-medium">{item.label}</label>
+                <input
+                  type="text"
+                  disabled={isReview}
+                  value={(answers[q.id] || {})[item.id] || ''}
+                  onChange={(e) => handleAnswerChange(q.id, e.target.value, item.id)}
+                  placeholder="Nhập kết quả và đơn vị..."
+                  className={`w-full bg-slate-900/50 border rounded-lg px-4 py-3 text-white focus:outline-none transition-all ${
+                    isReview ? 'border-slate-700 opacity-80' : 'border-slate-600 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400'
+                  }`}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderQuiz = () => (
+    <div className="w-full max-w-4xl mx-auto pb-24 animate-in slide-in-from-bottom-8 duration-500">
+      {/* Sticky Header */}
+      <div className="sticky top-0 z-50 bg-slate-900/90 backdrop-blur-md border-b border-cyan-500/20 py-4 px-6 mb-8 flex justify-between items-center shadow-[0_4px_30px_rgba(0,0,0,0.5)]">
+        <div>
+          <h2 className="text-cyan-400 font-bold hidden sm:block">Vật lí 10 - Cơ năng</h2>
+          <p className="text-slate-300 text-sm">{studentInfo.name} - {studentInfo.class}</p>
+        </div>
+        <div className="flex items-center gap-6">
+          <div className={`flex items-center gap-2 font-mono text-xl ${timeRemaining < 60 ? 'text-rose-500 animate-pulse drop-shadow-[0_0_8px_rgba(244,63,94,0.8)]' : 'text-fuchsia-400 drop-shadow-[0_0_8px_rgba(217,70,239,0.5)]'}`}>
+            <Timer className="w-5 h-5" />
+            {formatTime(timeRemaining)}
+          </div>
+          <button 
+            onClick={handleSubmitQuiz}
+            disabled={isSubmitting}
+            className="bg-cyan-600 hover:bg-cyan-500 text-white px-6 py-2 rounded-lg font-bold transition-all shadow-[0_0_15px_rgba(8,145,176,0.5)] disabled:opacity-50"
+          >
+            {isSubmitting ? 'ĐANG NỘP...' : 'NỘP BÀI'}
+          </button>
+        </div>
+      </div>
+
+      <div className="px-4">
+        {QUESTIONS.map((q, index) => renderQuestionCard(q, index, false))}
+      </div>
+    </div>
+  );
+
+  const renderResult = () => {
+    if (!evaluation) return null;
+    const { totalScore, fullyCorrectCount } = evaluation;
+    const percent = (totalScore / 10) * 100;
+    const feedback = PASSING_PERCENTAGE.find(p => percent >= p.min) || PASSING_PERCENTAGE[PASSING_PERCENTAGE.length - 1];
+
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[80vh] animate-in zoom-in duration-500 px-4">
+        <div className="w-full max-w-lg bg-slate-800/80 backdrop-blur-xl p-10 rounded-3xl border border-cyan-500/40 shadow-[0_0_50px_rgba(8,145,176,0.2)] text-center relative overflow-hidden">
+          {/* Decorative glowing orbs */}
+          <div className="absolute top-0 left-0 w-32 h-32 bg-fuchsia-500/20 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2"></div>
+          <div className="absolute bottom-0 right-0 w-32 h-32 bg-cyan-500/20 rounded-full blur-3xl translate-x-1/2 translate-y-1/2"></div>
+          
+          <Award className={`w-20 h-20 mx-auto mb-4 drop-shadow-[0_0_15px_currentColor] ${feedback.color}`} />
+          
+          <h2 className="text-3xl font-bold text-white mb-2">{studentInfo.name}</h2>
+          <p className="text-slate-400 mb-8 text-lg">Lớp: <span className="text-cyan-300 font-semibold">{studentInfo.class}</span></p>
+          
+          <div className="bg-slate-900/80 rounded-2xl p-6 mb-8 border border-slate-700 shadow-inner">
+            <div className="text-6xl font-black text-transparent bg-clip-text bg-gradient-to-br from-cyan-400 to-fuchsia-500 drop-shadow-lg mb-2">
+              {totalScore} <span className="text-3xl text-slate-500">/ 10</span>
+            </div>
+            <p className="text-slate-300 font-medium">
+              Số câu làm đúng hoàn toàn: <span className="text-cyan-400 font-bold">{fullyCorrectCount} / {QUESTIONS.length}</span>
+            </p>
+          </div>
+
+          <div className={`text-2xl font-bold mb-10 tracking-wide uppercase ${feedback.color} drop-shadow-[0_0_10px_currentColor]`}>
+            {feedback.text}
+          </div>
+
+          <button 
+            onClick={() => setView('review')}
+            className="w-full bg-slate-700 hover:bg-slate-600 text-white font-bold py-4 rounded-xl transition-all border border-slate-500 hover:border-cyan-400 hover:shadow-[0_0_20px_rgba(34,211,238,0.3)] flex items-center justify-center gap-2"
+          >
+            XEM LẠI BÀI LÀM
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderReview = () => (
+    <div className="w-full max-w-4xl mx-auto pb-24 animate-in fade-in">
+      <div className="sticky top-0 z-50 bg-slate-900/95 backdrop-blur-md border-b border-fuchsia-500/30 py-4 px-6 mb-8 flex justify-between items-center shadow-[0_4px_30px_rgba(0,0,0,0.5)]">
+        <button 
+          onClick={() => setView('result')}
+          className="flex items-center gap-2 text-slate-300 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" /> Trở về
+        </button>
+        <div className="text-fuchsia-400 font-bold text-xl drop-shadow-[0_0_8px_rgba(217,70,239,0.5)]">
+          ĐIỂM: {evaluation?.totalScore} / 10
+        </div>
+      </div>
+      
+      <div className="px-4 mb-6">
+        <div className="bg-slate-800/80 p-4 rounded-xl border border-slate-600 flex flex-wrap gap-4 text-sm justify-center">
+           <div className="flex items-center gap-2 text-slate-300"><div className="w-4 h-4 rounded border border-green-500 bg-green-500/10 shadow-[0_0_5px_rgba(34,197,94,0.5)]"></div> Đúng hoàn toàn</div>
+           <div className="flex items-center gap-2 text-slate-300"><div className="w-4 h-4 rounded border border-rose-500 bg-rose-500/10 shadow-[0_0_5px_rgba(244,63,94,0.5)]"></div> Sai hoặc thiếu ý</div>
+           <div className="ml-4 text-slate-400 italic">* Lưu ý: Chỉ hiển thị lựa chọn của bạn, không hiển thị đáp án đúng.</div>
+        </div>
+      </div>
+
+      <div className="px-4">
+        {QUESTIONS.map((q, index) => renderQuestionCard(q, index, true))}
+      </div>
+    </div>
+  );
+
+  // --- TEACHER DASHBOARD COMPONENT ---
+  const TeacherDashboard = () => {
+    const [results, setResults] = useState([]);
+    const [loading, setLoading] = useState(true);
+
+    useEffect(() => {
+      if (!user) return;
+      const q = query(collection(db, 'artifacts', appId, 'public', 'data', DATA_COLLECTION), orderBy('timestamp', 'desc'));
+      
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        // Sort by score desc natively in JS to be safe if index is missing
+        data.sort((a, b) => b.score - a.score);
+        setResults(data);
+        setLoading(false);
+      }, (error) => {
+        console.error("Error fetching data:", error);
+        setLoading(false);
+      });
+
+      return () => unsubscribe();
+    }, [user]);
+
+    // Compute Stats
+    const stats = useMemo(() => {
+      if (results.length === 0) return { avg: 0, high: 0, low: 0, qStats: {} };
+      
+      let totalScore = 0;
+      let high = 0;
+      let low = 0;
+      const qStats = {};
+      QUESTIONS.forEach(q => qStats[q.id] = 0);
+
+      results.forEach(r => {
+        totalScore += r.score;
+        if (r.score >= 8) high++;
+        if (r.score < 5) low++;
+        
+        if (r.questionResults) {
+          Object.keys(r.questionResults).forEach(qid => {
+             if (r.questionResults[qid]) qStats[qid] = (qStats[qid] || 0) + 1;
+          });
+        }
+      });
+
+      return {
+        avg: (totalScore / results.length).toFixed(1),
+        high,
+        low,
+        qStats
+      };
+    }, [results]);
+
+    return (
+      <div className="w-full max-w-6xl mx-auto pb-24 animate-in fade-in px-4">
+        <div className="py-6 mb-8 flex items-center justify-between border-b border-cyan-500/30">
+          <h1 className="text-2xl font-bold text-cyan-400 flex items-center gap-3 drop-shadow-[0_0_8px_rgba(8,145,176,0.5)]">
+            <LayoutDashboard /> QUẢN LÝ LỚP HỌC
+          </h1>
+          <button 
+            onClick={() => setView('entry')}
+            className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-600 hover:border-slate-400 transition-colors"
+          >
+            Về trang chủ
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="text-center text-cyan-400 py-20 animate-pulse">Đang tải dữ liệu...</div>
+        ) : results.length === 0 ? (
+          <div className="text-center text-slate-400 py-20 bg-slate-800/50 rounded-xl border border-slate-700">Chưa có dữ liệu học sinh làm bài.</div>
+        ) : (
+          <div className="space-y-8">
+            {/* Stats Overview */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="bg-slate-800/80 p-6 rounded-xl border border-cyan-500/30 shadow-[0_0_15px_rgba(8,145,176,0.1)]">
+                <div className="text-slate-400 text-sm font-medium mb-1">Tổng học sinh</div>
+                <div className="text-3xl font-bold text-white flex items-center gap-2"><Users className="text-cyan-400" /> {results.length}</div>
+              </div>
+              <div className="bg-slate-800/80 p-6 rounded-xl border border-fuchsia-500/30 shadow-[0_0_15px_rgba(217,70,239,0.1)]">
+                <div className="text-slate-400 text-sm font-medium mb-1">Điểm trung bình</div>
+                <div className="text-3xl font-bold text-white flex items-center gap-2"><BarChart3 className="text-fuchsia-400" /> {stats.avg}</div>
+              </div>
+              <div className="bg-slate-800/80 p-6 rounded-xl border border-green-500/30 shadow-[0_0_15px_rgba(34,197,94,0.1)]">
+                <div className="text-slate-400 text-sm font-medium mb-1">Số lượng ≥ 8đ</div>
+                <div className="text-3xl font-bold text-green-400">{stats.high} <span className="text-sm font-normal text-slate-400">HS</span></div>
+              </div>
+              <div className="bg-slate-800/80 p-6 rounded-xl border border-rose-500/30 shadow-[0_0_15px_rgba(244,63,94,0.1)]">
+                <div className="text-slate-400 text-sm font-medium mb-1">Số lượng &lt; 5đ</div>
+                <div className="text-3xl font-bold text-rose-400">{stats.low} <span className="text-sm font-normal text-slate-400">HS</span></div>
+              </div>
+            </div>
+
+            {/* Charts - Visual Representation */}
+            <div className="bg-slate-800/80 p-6 rounded-xl border border-slate-700">
+               <h3 className="text-lg font-bold text-cyan-400 mb-6">Tỉ lệ làm đúng theo từng câu</h3>
+               <div className="space-y-4">
+                  {QUESTIONS.map((q, idx) => {
+                    const correctCount = stats.qStats[q.id] || 0;
+                    const percent = Math.round((correctCount / results.length) * 100) || 0;
+                    return (
+                      <div key={q.id} className="flex items-center gap-4">
+                        <div className="w-16 text-slate-300 font-medium whitespace-nowrap">Câu {idx + 1}</div>
+                        <div className="flex-1 h-4 bg-slate-900 rounded-full overflow-hidden border border-slate-700">
+                           <div 
+                             className="h-full bg-gradient-to-r from-cyan-500 to-fuchsia-500 transition-all duration-1000"
+                             style={{ width: `${percent}%` }}
+                           ></div>
+                        </div>
+                        <div className="w-12 text-right text-cyan-300 font-mono text-sm">{percent}%</div>
+                      </div>
+                    )
+                  })}
+               </div>
+            </div>
+
+            {/* Leaderboard Table */}
+            <div className="bg-slate-800/80 rounded-xl border border-slate-700 overflow-hidden">
+               <div className="p-4 border-b border-slate-700 bg-slate-900/50">
+                 <h3 className="font-bold text-slate-200">Bảng Xếp Hạng</h3>
+               </div>
+               <div className="overflow-x-auto">
+                 <table className="w-full text-left border-collapse">
+                   <thead>
+                     <tr className="bg-slate-800 text-slate-400 text-sm uppercase tracking-wider">
+                       <th className="p-4 font-medium border-b border-slate-700">Hạng</th>
+                       <th className="p-4 font-medium border-b border-slate-700">Họ và Tên</th>
+                       <th className="p-4 font-medium border-b border-slate-700">Lớp</th>
+                       <th className="p-4 font-medium border-b border-slate-700 text-right">Điểm</th>
+                       <th className="p-4 font-medium border-b border-slate-700 text-right">Thời gian</th>
+                     </tr>
+                   </thead>
+                   <tbody className="text-slate-300">
+                     {results.map((r, idx) => (
+                       <tr key={r.id} className="hover:bg-slate-700/50 transition-colors border-b border-slate-700/50 last:border-0">
+                         <td className="p-4 font-mono">
+                            {idx === 0 ? <span className="text-yellow-400 drop-shadow-[0_0_5px_rgba(250,204,21,0.8)]">#1</span> : 
+                             idx === 1 ? <span className="text-slate-300">#2</span> : 
+                             idx === 2 ? <span className="text-amber-600">#3</span> : `#${idx + 1}`}
+                         </td>
+                         <td className="p-4 font-medium text-white">{r.studentName}</td>
+                         <td className="p-4">{r.className}</td>
+                         <td className="p-4 text-right font-bold text-cyan-400">{r.score}</td>
+                         <td className="p-4 text-right font-mono text-sm text-slate-400">{formatTime(r.timeTaken)}</td>
+                       </tr>
+                     ))}
+                   </tbody>
+                 </table>
+               </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // --- MAIN LAYOUT ---
+  return (
+    <div className="min-h-screen bg-[#0a0f1c] text-slate-200 font-sans selection:bg-cyan-500/30 overflow-x-hidden pt-8">
+      {/* Dynamic Background */}
+      <div className="fixed inset-0 z-[-1] bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-[#0a0f1c] to-black"></div>
+      
+      {/* App routing */}
+      {view === 'entry' && renderEntry()}
+      {view === 'quiz' && renderQuiz()}
+      {view === 'result' && renderResult()}
+      {view === 'review' && renderReview()}
+      {view === 'teacher' && <TeacherDashboard />}
+    </div>
+  );
+}
